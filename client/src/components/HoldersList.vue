@@ -120,37 +120,7 @@
           :expanded.sync="expanded"
           item-key="flatId"
           :sort-by="['flatId']">
-          <template v-slot:top>
-            <!-- <v-toolbar flat>
-              <v-toolbar-title> Sales - {{holdersCount}}/{{holdersList.length}} </v-toolbar-title>
-              <v-spacer></v-spacer>
-              Remaining - {{ totalRemaining.toLocaleString('en-US', {maximumFractionDigits: 0}) }} ({{ getPercentage(totalRemaining, totalSales) }}%)
-              <v-spacer></v-spacer>
-              VAT Gap - {{ totalVatGap.toLocaleString('en-US', {maximumFractionDigits: 0}) }}
-              <v-spacer></v-spacer>
-              Payments - {{ totalPayed.toLocaleString('en-US', {maximumFractionDigits: 0}) }} ({{ getPercentage(totalPayed, totalSales) }}%)
-              <v-spacer></v-spacer>
-              Buyer Changes - {{ totalBuyerChanges.toLocaleString('en-US', {maximumFractionDigits: 0}) }}
-              <v-spacer></v-spacer>
-              Total - {{ totalSales.toLocaleString() }}
-              <v-spacer></v-spacer>
-              <export-excel
-                :data="$formatDataForExport(holdersExportData)"
-                type="xlsx"
-                name="holders"
-                title="Holders">
-                <v-btn x-small class="btn btn-danger">
-                  <v-icon small>mdi-download</v-icon>
-                </v-btn>
-              </export-excel>
-              <v-spacer></v-spacer>
-              <v-text-field v-model="search" label="Search" class="mx-4" clearable></v-text-field>
-              <v-spacer></v-spacer>
-              <v-btn x-small @click="getHolderForEdit">
-                <v-icon small>mdi-plus</v-icon>
-              </v-btn>
-            </v-toolbar> -->
-          </template>
+
           <template v-slot:[`item.statement`]="{ item }">
             <v-btn v-if="item.holderName" icon small title="מצב חשבון" aria-label="מצב חשבון" @click.stop="$refs.holderStatement.open(item)">
               <v-icon small>mdi-file-pdf-box</v-icon>
@@ -402,7 +372,8 @@ export default {
           creditTotal += credit;
 
           // Debit descriptions explain whether the received money paid for the flat or buyer changes.
-          if (debit > 0) {
+          // Negative debit entries reverse payments and must reduce the same category's totals.
+          if (debit !== 0) {
             if (this.isBuyerChangesDescription(bookEntry.pratim)) {
               buyerChanges += debit;
               paymentCategory = 'Buyer Changes';
@@ -587,6 +558,8 @@ export default {
           bar: {
             columnWidth: '65%',
             dataLabels: {
+              position: 'center',
+              hideOverflowingLabels: true,
               total: {
                 enabled: true,
                 formatter: (value, { dataPointIndex }) => {
@@ -599,7 +572,19 @@ export default {
             },
           },
         },
-        dataLabels: { enabled: false },
+        dataLabels: {
+          enabled: true,
+          enabledOnSeries: [0],
+          formatter: (value, { dataPointIndex }) => {
+            const holder = this.soldFlats[dataPointIndex];
+            const price = Number(holder && holder.signPrice);
+            const paid = Number(value);
+            return Number.isFinite(price) && price > 0 && Number.isFinite(paid) && paid > 0
+              ? `${Math.round((paid / price) * 100)}%` : '';
+          },
+          style: { colors: ['#fff'], fontSize: '11px', fontWeight: 700 },
+          background: { enabled: false },
+        },
         legend: { onItemClick: { toggleDataSeries: false } },
         grid: { padding: { top: 24 } },
         xaxis: {

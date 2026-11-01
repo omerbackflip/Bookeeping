@@ -73,7 +73,7 @@
                 <td v-if="needsVatCalculation">{{ vat(entry.asmchta_date) }}</td>
                 <td>
                   <template v-if="paymentEditing">
-                    <input v-model="entry.schum_hova" type="number" min="0.01" step="any" aria-label="סכום ששולם">
+                    <input v-model="entry.schum_hova" type="number" step="any" aria-label="סכום ששולם">
                     <v-btn icon x-small :aria-label="'מחיקת תשלום ' + (index + 1)" @click="draftPayments.splice(index, 1)"><v-icon small>mdi-delete</v-icon></v-btn>
                   </template>
                   <template v-else>{{ money(entry.schum_hova) }}</template>
@@ -87,7 +87,7 @@
             <v-btn small text @click="addPayment">הוספת תשלום</v-btn>
             <v-btn small text @click="resetPayments">איפוס לתשלומים המקוריים</v-btn>
           </div>
-          <v-alert v-if="!validPayments && !exporting" data-html2canvas-ignore="true" type="warning" dense>יש להזין לכל תשלום תאריך תקין וסכום חיובי לפני הורדת ה־PDF.</v-alert>
+          <v-alert v-if="!validPayments && !exporting" data-html2canvas-ignore="true" type="warning" dense>יש להזין לכל תשלום תאריך תקין וסכום שאינו אפס. סכום שלילי מייצג ביטול או קיזוז תשלום.</v-alert>
           <div class="payment-heading">
             <h2>חיובים נוספים לפי החוזה</h2>
             <v-btn v-if="!exporting" data-html2canvas-ignore="true" x-small text @click="editingCharges = !editingCharges">
@@ -224,7 +224,7 @@ export default {
     },
     validPayments() {
       return this.draftPayments.every(entry => moment(entry.asmchta_date, 'YYYY-MM-DD', true).isValid()
-        && Number.isFinite(Number(entry.schum_hova)) && Number(entry.schum_hova) > 0);
+        && Number.isFinite(Number(entry.schum_hova)) && Number(entry.schum_hova) !== 0);
     },
     paymentTotals() {
       const paid = this.draftPayments.reduce((sum, entry) => sum + (Number(entry.schum_hova) || 0), 0);
