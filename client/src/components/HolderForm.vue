@@ -11,10 +11,10 @@
           <section class="holder-section" aria-label="פרטי הרוכש">
             <h2>פרטי הרוכש</h2>
             <v-row dense>
-              <v-col cols="12" sm="4"><v-text-field v-model="holder.holderName" label="שם הרוכש" outlined dense hide-details="auto" /></v-col>
-
+              <v-col cols="12" sm="3"><v-text-field v-model="holder.holderName" label="שם הרוכש" outlined dense hide-details="auto" /></v-col>
+              <v-col cols="12" sm="2"><v-text-field v-model="holder.phone" label="טלפון" outlined dense hide-details="auto" /></v-col>
               <v-col cols="12" sm="4"><v-text-field v-model="holder.email" label="דוא״ל" type="email" outlined dense hide-details="auto" /></v-col>
-              <v-col cols="12" sm="4">
+              <v-col cols="12" sm="3">
                 <v-dialog ref="dateDialog" v-model="dateModal" :return-value.sync="holder.signDate" persistent width="290px">
                   <template v-slot:activator="{ on, attrs }"><v-text-field :value="formattedSignDate" label="תאריך חתימת חוזה" readonly outlined dense hide-details="auto" append-icon="mdi-calendar" v-bind="attrs" v-on="on" /></template>
                   <v-date-picker v-model="holder.signDate" locale="he" scrollable>
