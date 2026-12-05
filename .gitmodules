@@ -20,3 +20,7 @@
 	path = client/src/components/shared/pdf
 	url = https://github.com/omerbackflip/pdf.git
 	branch = master
+[submodule "client/src/components/shared/Tables"]
+	path = client/src/components/shared/Tables
+	url = https://github.com/omerbackflip/Tables.git
+	branch = master
