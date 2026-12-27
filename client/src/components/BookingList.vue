@@ -69,6 +69,7 @@
                 <v-btn small class="mb-3">Export Excel <v-icon small>mdi-download</v-icon></v-btn>
               </export-excel>
               <div v-if="selectedBankSummary" class="mb-3">{{ selectedBankSummary.bank }} — {{ selectedBankSummary.code }}</div>
+              <v-alert v-if="bankAmbiguousCount" type="warning" text>{{ bankAmbiguousCount }} bank records match multiple categories and were excluded from totals.</v-alert>
               <!-- <div class="mb-3">
                 Records: {{ bankVisibleTotals.count.toLocaleString() }} |
                 record_schum: {{ formatBankAmount(bankVisibleTotals.record_schum) }} |
@@ -243,6 +244,7 @@ export default {
 			bankSummaryError: '',
 			bankSummaryCompany: '',
 			bankSummaryRows: [],
+			bankAmbiguousCount: 0,
 			selectedBankSummary: null,
 			bankSummaryHeaders: [
 				{ text: 'Bank', value: 'bank' },
@@ -261,6 +263,7 @@ export default {
 				{ text: 'asmacta1', value: 'asmacta1' },
 				{ text: 'cust_lname', value: 'cust_lname' },
 				{ text: 'cust_id', value: 'cust_id' },
+				{ text: 'Matched by', value: 'bankMatch' },
 				{ text: 'record_schum', value: 'record_schum' },
 				{ text: 'schum_hova', value: 'schum_hova' },
 				{ text: 'schum_zchut', value: 'schum_zchut' },
@@ -285,10 +288,42 @@ export default {
 		},
 	},
 	methods: {
-		bankCodes(bank) {
-			const primary = bank.numeric === null || bank.numeric === undefined ? '' : String(bank.numeric);
-			const alternatives = String(bank.textValue || '').split(',').map(code => code.trim());
-			return [...new Set([primary, ...alternatives].filter(code => code !== ''))];
+		bankWords(value) {
+			return String(value || '').normalize('NFKC').toLowerCase()
+				.replace(/["'\u05f3\u05f4]/g, '')
+				.replace(/[^a-z0-9\u05d0-\u05ea]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+		},
+		buildBankSummary(banks, books) {
+			// Common accounting words alone do not identify a payment category.
+			const commonWords = new Set(['החזר', 'החזרי', 'החזרים', 'זיכוי', 'זכות', 'חיוב', 'חובה', 'תשלום', 'תשלומים', 'העברה', 'בנק', 'מס']);
+			const descriptions = banks.map(bank => this.bankWords(bank.description));
+			const keywords = descriptions.map(words => [...new Set(words.filter(word => word.length >= 3 && !commonWords.has(word)))]);
+			const uniqueKeywords = keywords.map(words => words.filter(word => keywords.filter(other => other.includes(word)).length === 1));
+			const rows = banks.map(bank => ({
+				id: bank._id, bank: bank.description || 'Unnamed bank',
+				code: bank.numeric === null || bank.numeric === undefined ? '' : String(bank.numeric), records: [],
+			}));
+			this.bankAmbiguousCount = 0;
+			books.forEach(record => {
+				if (String(record.cust_id) !== '41') return;
+				const reference = record.asmacta1 === null || record.asmacta1 === undefined ? '' : String(record.asmacta1);
+				let matches = rows.map((row, index) => row.code !== '' && row.code === reference ? index : -1).filter(index => index !== -1);
+				let bankMatch = 'Exact code';
+				if (!matches.length) {
+					const words = this.bankWords(record.pratim);
+					matches = uniqueKeywords.map((terms, index) => terms.some(term => words.some(word =>
+						word === term || (term.length >= 4 && /^[ובכלמשה]/.test(word) && word.slice(1) === term)
+					)) ? index : -1).filter(index => index !== -1);
+					bankMatch = 'Description wording';
+				}
+				if (matches.length > 1) this.bankAmbiguousCount += 1;
+				if (matches.length !== 1) return;
+				rows[matches[0]].records.push({ ...record, bankMatch, net: this.bankAmount(record.schum_hova) - this.bankAmount(record.schum_zchut) });
+			});
+			return rows.map(row => {
+				row.records.sort((a, b) => new Date(b.asmchta_date) - new Date(a.asmchta_date));
+				return { ...row, ...this.bankTotals(row.records) };
+			});
 		},
 		bankAmount(value) {
 			const amount = Number(value);
@@ -313,27 +348,14 @@ export default {
 			this.bankSummaryLoading = true;
 			this.bankSummaryError = '';
 			this.bankSummaryRows = [];
+			this.bankAmbiguousCount = 0;
 			this.selectedBankSummary = null;
 			try {
 				const [banksResponse, booksResponse] = await Promise.all([
 					apiService.clientGetEntities(TABLE_MODEL, { table_id: TABLE_IDS.BANK_CARDS, _sort: JSON.stringify({ table_code: 1 }) }),
 					apiService.clientGetEntities(BOOKS_MODEL, { company: this.bankSummaryCompany, cust_id: 41, _sort: JSON.stringify({ asmchta_date: -1 }) }),
 				]);
-				const recordsByCode = new Map();
-				booksResponse.data.forEach(record => {
-					if (String(record.cust_id) !== '41' || record.asmacta1 === null || record.asmacta1 === undefined) return;
-					const code = String(record.asmacta1);
-					if (!recordsByCode.has(code)) recordsByCode.set(code, []);
-					recordsByCode.get(code).push({ ...record, net: this.bankAmount(record.schum_hova) - this.bankAmount(record.schum_zchut) });
-				});
-				this.bankSummaryRows = banksResponse.data.map(bank => {
-					const codes = this.bankCodes(bank);
-					const code = codes.join(', ');
-					// Sort all matching codes together so details remain in date order.
-					const matchingRecords = new Set(codes.reduce((all, value) => all.concat(recordsByCode.get(value) || []), []));
-					const records = [...matchingRecords].sort((a, b) => new Date(b.asmchta_date) - new Date(a.asmchta_date));
-					return { id: bank._id, bank: bank.description || code || 'Unnamed bank', code, records, ...this.bankTotals(records) };
-				});
+				this.bankSummaryRows = this.buildBankSummary(banksResponse.data, booksResponse.data);
 			} catch (error) {
 				this.bankSummaryError = 'Unable to load bank summary. Close this dialog and try again.';
 			} finally {
