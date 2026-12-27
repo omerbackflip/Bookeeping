@@ -28,6 +28,7 @@
 					<v-spacer></v-spacer>
 					<v-text-field v-model="search" label="Search" class="mx-4 sreach-width" clearable></v-text-field>
 					<v-spacer></v-spacer>
+					<v-btn x-small class="mr-2" :loading="bankSummaryLoading" @click="openBankSummary()">Bank summary</v-btn>
 					<v-btn x-small @click="removeAllBooks()">delete</v-btn>
 				</v-toolbar>
 			</template>
@@ -52,6 +53,47 @@
 			</template>
 		</v-data-table>
       </v-flex>
+      <v-dialog v-model="bankSummaryDialog" max-width="1200px">
+        <v-card>
+          <v-card-title>
+            Bank summary — {{ bankSummaryCompany }} — All years — Bank account 41
+            <v-spacer />
+            <v-btn text @click="bankSummaryDialog = false">Close</v-btn>
+          </v-card-title>
+          <v-card-text>
+            <v-alert v-if="bankSummaryError" type="error">{{ bankSummaryError }}</v-alert>
+            <v-progress-linear v-if="bankSummaryLoading" indeterminate />
+            <template v-else-if="!bankSummaryError">
+              <v-btn v-if="selectedBankSummary" small class="mb-3" @click="selectedBankSummary = null">All banks</v-btn>
+              <export-excel :data="$formatDataForExport(bankExportRows)" type="xlsx" :name="bankExportName" :title="bankExportName">
+                <v-btn small class="mb-3">Export Excel <v-icon small>mdi-download</v-icon></v-btn>
+              </export-excel>
+              <div v-if="selectedBankSummary" class="mb-3">{{ selectedBankSummary.bank }} — {{ selectedBankSummary.code }}</div>
+              <!-- <div class="mb-3">
+                Records: {{ bankVisibleTotals.count.toLocaleString() }} |
+                record_schum: {{ formatBankAmount(bankVisibleTotals.record_schum) }} |
+                schum_hova: {{ formatBankAmount(bankVisibleTotals.schum_hova) }} |
+                schum_zchut: {{ formatBankAmount(bankVisibleTotals.schum_zchut) }} |
+                Net (hova − zchut): {{ formatBankAmount(bankVisibleTotals.net) }}
+              </div> -->
+              <v-data-table :headers="selectedBankSummary ? bankDetailHeaders : bankSummaryHeaders"
+                :items="selectedBankSummary ? selectedBankSummary.records : bankSummaryRows"
+                :item-key="selectedBankSummary ? '_id' : 'id'"
+                disable-pagination hide-default-footer fixed-header height="60vh" dense
+                no-data-text="No bank records available">
+                <template v-slot:[`item.bank`]="{ item }">
+                  <a href="#" @click.prevent="selectedBankSummary = item">{{ item.bank }}</a>
+                </template>
+                <template v-slot:[`item.asmchta_date`]="{ item }">{{ item.asmchta_date | formatDate }}</template>
+                <template v-slot:[`item.record_schum`]="{ item }">{{ formatBankAmount(item.record_schum) }}</template>
+                <template v-slot:[`item.schum_hova`]="{ item }">{{ formatBankAmount(item.schum_hova) }}</template>
+                <template v-slot:[`item.schum_zchut`]="{ item }">{{ formatBankAmount(item.schum_zchut) }}</template>
+                <template v-slot:[`item.net`]="{ item }">{{ formatBankAmount(item.net) }}</template>
+              </v-data-table>
+            </template>
+          </v-card-text>
+        </v-card>
+      </v-dialog>
       <!-- SummaryDialog for cust_name -->
       <v-dialog v-model="summaryDialog" max-width="600px">
         <v-card>
@@ -107,7 +149,7 @@ import Vue from "vue";
 import moment from "moment";
 // import VueVirtualTable from 'vue-virtual-table'
 import apiService from '../services/apiService';
-import { BOOKS_MODEL, loadTable, TABLE_IDS } from '../constants/constants';
+import { BOOKS_MODEL, TABLE_MODEL, loadTable, TABLE_IDS } from '../constants/constants';
 Vue.filter("formatDate", function (value) {
 	if (value) {
 		//return moment(String(value)).format('MM/DD/YYYY hh:mm')
@@ -196,10 +238,108 @@ export default {
 			header: '',
 			cardsList: [],
 			summaryHint: '',
+			bankSummaryDialog: false,
+			bankSummaryLoading: false,
+			bankSummaryError: '',
+			bankSummaryCompany: '',
+			bankSummaryRows: [],
+			selectedBankSummary: null,
+			bankSummaryHeaders: [
+				{ text: 'Bank', value: 'bank' },
+				{ text: 'Code', value: 'code' },
+				{ text: 'Records', value: 'count' },
+				{ text: 'record_schum', value: 'record_schum' },
+				{ text: 'schum_hova', value: 'schum_hova' },
+				{ text: 'schum_zchut', value: 'schum_zchut' },
+				{ text: 'Net (hova − zchut)', value: 'net' },
+			],
+			bankDetailHeaders: [
+				{ text: 'Date', value: 'asmchta_date' },
+				{ text: 'Year', value: 'year' },
+				{ text: 'record_id', value: 'record_id' },
+				{ text: 'pratim', value: 'pratim' },
+				{ text: 'asmacta1', value: 'asmacta1' },
+				{ text: 'cust_lname', value: 'cust_lname' },
+				{ text: 'cust_id', value: 'cust_id' },
+				{ text: 'record_schum', value: 'record_schum' },
+				{ text: 'schum_hova', value: 'schum_hova' },
+				{ text: 'schum_zchut', value: 'schum_zchut' },
+				{ text: 'Net (hova − zchut)', value: 'net' },
+			],
 		};
 	},
 
+	computed: {
+		bankVisibleTotals() {
+			if (this.selectedBankSummary) return this.selectedBankSummary;
+			return this.bankTotals(this.bankSummaryRows);
+		},
+		bankExportRows() {
+			if (this.selectedBankSummary) return this.selectedBankSummary.records;
+			return this.bankSummaryRows.map(({ bank, code, count, record_schum, schum_hova, schum_zchut, net }) =>
+				({ bank, code, count, record_schum, schum_hova, schum_zchut, net }));
+		},
+		bankExportName() {
+			return `Bank summary - ${this.bankSummaryCompany} - ${this.selectedBankSummary ? this.selectedBankSummary.bank : 'All banks'} - All years`
+				.replace(/[\\/:*?"<>|]/g, '-');
+		},
+	},
 	methods: {
+		bankCodes(bank) {
+			const primary = bank.numeric === null || bank.numeric === undefined ? '' : String(bank.numeric);
+			const alternatives = String(bank.textValue || '').split(',').map(code => code.trim());
+			return [...new Set([primary, ...alternatives].filter(code => code !== ''))];
+		},
+		bankAmount(value) {
+			const amount = Number(value);
+			return Number.isFinite(amount) ? amount : 0;
+		},
+		formatBankAmount(value) {
+			return this.bankAmount(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+		},
+		bankTotals(rows) {
+			return rows.reduce((total, row) => {
+				total.count += row.count === undefined ? 1 : row.count;
+				total.record_schum += this.bankAmount(row.record_schum);
+				total.schum_hova += this.bankAmount(row.schum_hova);
+				total.schum_zchut += this.bankAmount(row.schum_zchut);
+				total.net = total.schum_hova - total.schum_zchut;
+				return total;
+			}, { count: 0, record_schum: 0, schum_hova: 0, schum_zchut: 0, net: 0 });
+		},
+		async openBankSummary() {
+			this.bankSummaryCompany = this.selectedCompany;
+			this.bankSummaryDialog = true;
+			this.bankSummaryLoading = true;
+			this.bankSummaryError = '';
+			this.bankSummaryRows = [];
+			this.selectedBankSummary = null;
+			try {
+				const [banksResponse, booksResponse] = await Promise.all([
+					apiService.clientGetEntities(TABLE_MODEL, { table_id: TABLE_IDS.BANK_CARDS, _sort: JSON.stringify({ table_code: 1 }) }),
+					apiService.clientGetEntities(BOOKS_MODEL, { company: this.bankSummaryCompany, cust_id: 41, _sort: JSON.stringify({ asmchta_date: -1 }) }),
+				]);
+				const recordsByCode = new Map();
+				booksResponse.data.forEach(record => {
+					if (String(record.cust_id) !== '41' || record.asmacta1 === null || record.asmacta1 === undefined) return;
+					const code = String(record.asmacta1);
+					if (!recordsByCode.has(code)) recordsByCode.set(code, []);
+					recordsByCode.get(code).push({ ...record, net: this.bankAmount(record.schum_hova) - this.bankAmount(record.schum_zchut) });
+				});
+				this.bankSummaryRows = banksResponse.data.map(bank => {
+					const codes = this.bankCodes(bank);
+					const code = codes.join(', ');
+					// Sort all matching codes together so details remain in date order.
+					const matchingRecords = new Set(codes.reduce((all, value) => all.concat(recordsByCode.get(value) || []), []));
+					const records = [...matchingRecords].sort((a, b) => new Date(b.asmchta_date) - new Date(a.asmchta_date));
+					return { id: bank._id, bank: bank.description || code || 'Unnamed bank', code, records, ...this.bankTotals(records) };
+				});
+			} catch (error) {
+				this.bankSummaryError = 'Unable to load bank summary. Close this dialog and try again.';
+			} finally {
+				this.bankSummaryLoading = false;
+			}
+		},
 		rowClicked(row) {
 			this.currInvoice = row;
 		},
