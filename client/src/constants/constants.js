@@ -13,6 +13,7 @@ export const TABLE_IDS = Object.freeze({
     BANK_CARDS: 5,
     CARDS: 6,
     PAYMENT_TYPES: 7,
+    BANK_ACCOUNTS: 9,
     YAZAMUT_CUSTOMERS: 20,
     BITZUIM_CUSTOMERS: 21,
     YAZAMUT_HOLDERS: 25,

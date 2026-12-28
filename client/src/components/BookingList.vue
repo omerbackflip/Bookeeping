@@ -55,8 +55,17 @@
       </v-flex>
       <v-dialog v-model="bankSummaryDialog" max-width="1200px">
         <v-card>
-          <v-card-title>
-            Bank summary — {{ bankSummaryCompany }} — All years — Bank account 41
+          <v-card-title class="bank-summary-title">
+            <span class="bank-summary-heading">Bank summary — {{ bankSummaryCompany }} — All years</span>
+            <template v-if="!bankSummaryError">
+              <v-select v-model="selectedBankAccount" :items="bankAccountOptions" label="Bank account"
+                item-text="label" item-value="value" outlined dense hide-details
+                class="bank-account-select" @change="refreshBankSummary" />
+              <v-btn v-if="selectedBankSummary" small @click="selectedBankSummary = null">All banks</v-btn>
+              <export-excel :data="$formatDataForExport(bankExportRows)" type="xlsx" :name="bankExportName" :title="bankExportName">
+                <v-btn small>Export Excel <v-icon small>mdi-download</v-icon></v-btn>
+              </export-excel>
+            </template>
             <v-spacer />
             <v-btn text @click="bankSummaryDialog = false">Close</v-btn>
           </v-card-title>
@@ -64,10 +73,6 @@
             <v-alert v-if="bankSummaryError" type="error">{{ bankSummaryError }}</v-alert>
             <v-progress-linear v-if="bankSummaryLoading" indeterminate />
             <template v-else-if="!bankSummaryError">
-              <v-btn v-if="selectedBankSummary" small class="mb-3" @click="selectedBankSummary = null">All banks</v-btn>
-              <export-excel :data="$formatDataForExport(bankExportRows)" type="xlsx" :name="bankExportName" :title="bankExportName">
-                <v-btn small class="mb-3">Export Excel <v-icon small>mdi-download</v-icon></v-btn>
-              </export-excel>
               <div v-if="selectedBankSummary" class="mb-3">{{ selectedBankSummary.bank }} — {{ selectedBankSummary.code }}</div>
               <v-alert v-if="bankAmbiguousCount" type="warning" text>{{ bankAmbiguousCount }} bank records match multiple categories and were excluded from totals.</v-alert>
               <!-- <div class="mb-3">
@@ -244,6 +249,10 @@ export default {
 			bankSummaryError: '',
 			bankSummaryCompany: '',
 			bankSummaryRows: [],
+			bankAccounts: [],
+			bankCategories: [],
+			bankBooks: [],
+			selectedBankAccount: null,
 			bankAmbiguousCount: 0,
 			selectedBankSummary: null,
 			bankSummaryHeaders: [
@@ -263,6 +272,7 @@ export default {
 				{ text: 'asmacta1', value: 'asmacta1' },
 				{ text: 'cust_lname', value: 'cust_lname' },
 				{ text: 'cust_id', value: 'cust_id' },
+				{ text: 'Bank account', value: 'bankAccountName' },
 				{ text: 'Matched by', value: 'bankMatch' },
 				{ text: 'record_schum', value: 'record_schum' },
 				{ text: 'schum_hova', value: 'schum_hova' },
@@ -273,6 +283,11 @@ export default {
 	},
 
 	computed: {
+		bankAccountOptions() {
+			return [{ label: 'All bank accounts', value: null }, ...this.bankAccounts.map(account => ({
+				label: `${account.description} (${account.numeric})`, value: Number(account.numeric),
+			}))];
+		},
 		bankVisibleTotals() {
 			if (this.selectedBankSummary) return this.selectedBankSummary;
 			return this.bankTotals(this.bankSummaryRows);
@@ -283,17 +298,25 @@ export default {
 				({ bank, code, count, record_schum, schum_hova, schum_zchut, net }));
 		},
 		bankExportName() {
-			return `Bank summary - ${this.bankSummaryCompany} - ${this.selectedBankSummary ? this.selectedBankSummary.bank : 'All banks'} - All years`
+			const account = this.bankAccountOptions.find(option => option.value === this.selectedBankAccount);
+			return `Bank summary - ${this.bankSummaryCompany} - ${account ? account.label : 'All bank accounts'} - ${this.selectedBankSummary ? this.selectedBankSummary.bank : 'All categories'} - All years`
 				.replace(/[\\/:*?"<>|]/g, '-');
 		},
 	},
 	methods: {
+		refreshBankSummary() {
+			this.selectedBankSummary = null;
+			this.bankSummaryRows = this.buildBankSummary(this.bankCategories, this.bankBooks);
+		},
 		bankWords(value) {
 			return String(value || '').normalize('NFKC').toLowerCase()
 				.replace(/["'\u05f3\u05f4]/g, '')
 				.replace(/[^a-z0-9\u05d0-\u05ea]+/g, ' ').trim().split(/\s+/).filter(Boolean);
 		},
 		buildBankSummary(banks, books) {
+			const accounts = new Map(this.bankAccounts
+				.filter(account => account.textValue === this.bankSummaryCompany)
+				.map(account => [String(account.numeric), account]));
 			// Common accounting words alone do not identify a payment category.
 			const commonWords = new Set(['החזר', 'החזרי', 'החזרים', 'זיכוי', 'זכות', 'חיוב', 'חובה', 'תשלום', 'תשלומים', 'העברה', 'בנק', 'מס']);
 			const descriptions = banks.map(bank => this.bankWords(bank.description));
@@ -305,7 +328,9 @@ export default {
 			}));
 			this.bankAmbiguousCount = 0;
 			books.forEach(record => {
-				if (String(record.cust_id) !== '41') return;
+				const account = accounts.get(String(record.cust_id));
+				if (record.company !== this.bankSummaryCompany || !account ||
+					(this.selectedBankAccount !== null && Number(record.cust_id) !== this.selectedBankAccount)) return;
 				const reference = record.asmacta1 === null || record.asmacta1 === undefined ? '' : String(record.asmacta1);
 				let matches = rows.map((row, index) => row.code !== '' && row.code === reference ? index : -1).filter(index => index !== -1);
 				let bankMatch = 'Exact code';
@@ -318,7 +343,7 @@ export default {
 				}
 				if (matches.length > 1) this.bankAmbiguousCount += 1;
 				if (matches.length !== 1) return;
-				rows[matches[0]].records.push({ ...record, bankMatch, net: this.bankAmount(record.schum_hova) - this.bankAmount(record.schum_zchut) });
+				rows[matches[0]].records.push({ ...record, bankAccountName: account.description, bankMatch, net: this.bankAmount(record.schum_hova) - this.bankAmount(record.schum_zchut) });
 			});
 			return rows.map(row => {
 				row.records.sort((a, b) => new Date(b.asmchta_date) - new Date(a.asmchta_date));
@@ -348,14 +373,30 @@ export default {
 			this.bankSummaryLoading = true;
 			this.bankSummaryError = '';
 			this.bankSummaryRows = [];
+			this.bankAccounts = [];
+			this.bankCategories = [];
+			this.bankBooks = [];
+			this.selectedBankAccount = null;
 			this.bankAmbiguousCount = 0;
 			this.selectedBankSummary = null;
 			try {
-				const [banksResponse, booksResponse] = await Promise.all([
+				const [banksResponse, accountsResponse] = await Promise.all([
 					apiService.clientGetEntities(TABLE_MODEL, { table_id: TABLE_IDS.BANK_CARDS, _sort: JSON.stringify({ table_code: 1 }) }),
-					apiService.clientGetEntities(BOOKS_MODEL, { company: this.bankSummaryCompany, cust_id: 41, _sort: JSON.stringify({ asmchta_date: -1 }) }),
+					apiService.clientGetEntities(TABLE_MODEL, { table_id: TABLE_IDS.BANK_ACCOUNTS, textValue: this.bankSummaryCompany, _sort: JSON.stringify({ table_code: 1 }) }),
 				]);
-				this.bankSummaryRows = this.buildBankSummary(banksResponse.data, booksResponse.data);
+				this.bankAccounts = accountsResponse.data.filter(account => account.textValue === this.bankSummaryCompany &&
+					account.numeric !== null && account.numeric !== undefined && Number.isInteger(Number(account.numeric)) && Number(account.numeric) > 0);
+				if (!this.bankAccounts.length) {
+					this.bankSummaryError = 'No bank accounts configured for this company. Configure them in Table List (table 9).';
+					return;
+				}
+				const booksResponse = await apiService.clientGetEntities(BOOKS_MODEL, {
+					filter: JSON.stringify({ company: this.bankSummaryCompany, cust_id: { $in: this.bankAccounts.map(account => Number(account.numeric)) } }),
+					_sort: JSON.stringify({ asmchta_date: -1 }),
+				});
+				this.bankCategories = banksResponse.data;
+				this.bankBooks = booksResponse.data;
+				this.refreshBankSummary();
 			} catch (error) {
 				this.bankSummaryError = 'Unable to load bank summary. Close this dialog and try again.';
 			} finally {
@@ -457,6 +498,7 @@ export default {
 			this.retrieveBooks();
 		},
 		selectedCompany() {
+			this.bankSummaryDialog = false;
 			this.retrieveBooks();
 		},
 	},
@@ -499,5 +541,29 @@ export default {
 }
 .v-list-item__title{
 	text-align: -webkit-right;
+}
+
+.bank-summary-title {
+  flex-wrap: nowrap;
+  gap: 12px;
+  overflow-x: auto;
+}
+
+.bank-summary-heading {
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+.bank-summary-title .bank-account-select {
+  width: 220px;
+  max-width: 220px;
+  flex: 0 0 220px;
+  margin: 0;
+  padding-top: 0;
+}
+
+.bank-summary-title .v-btn,
+.bank-summary-title .export-excel {
+  flex: 0 0 auto;
 }
 </style>
